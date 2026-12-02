@@ -1,0 +1,47 @@
+name: nodecast-tv
+
+x-daemonless:
+  title: "NodeCast TV"
+  icon: ":material-television-play:"
+  category: "Media Servers"
+  description: "Self-hosted web IPTV player for Live TV, Movies, and Series from Xtream Codes or M3U providers with EPG, server-side favorites, and FFmpeg transcoding."
+  upstream_url: "https://github.com/technomancer702/nodecast-tv"
+  web_url: "https://github.com/technomancer702/nodecast-tv"
+  user: "bsd"
+  mlock: false
+  community: "Discord:https://discord.gg/Kb9tkhecZT"
+
+  docs:
+    env:
+      PUID: "User ID for the application process"
+      PGID: "Group ID for the application process"
+      TZ: "Timezone for the container"
+      PORT: "Internal HTTP port the web server listens on"
+      TRUST_PROXY:
+        desc: "Express trust proxy setting when running behind a reverse proxy (e.g. '1' or 'loopback')"
+        optional: true
+      APP_ORIGIN:
+        desc: "External origin URL for CSRF/cookie checks behind a reverse proxy (e.g. https://tv.example.com)"
+        optional: true
+    volumes:
+      /config: "Application data directory (SQLite database, favorites, settings, and cache)"
+    ports:
+      3000: "Web UI"
+
+services:
+  nodecast-tv:
+    image: ghcr.io/daemonless/nodecast-tv:latest
+    container_name: nodecast-tv
+    restart: unless-stopped
+
+    environment:
+      - PUID=1000
+      - PGID=1000
+      - TZ=Etc/UTC
+      - PORT=3000
+
+    volumes:
+      - /path/to/containers/nodecast-tv:/config
+
+    ports:
+      - "3000:3000"
