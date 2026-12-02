@@ -1,0 +1,8 @@
+#!/bin/sh
+# Start nodecast-tv; /init has already dropped to the run user.
+
+export HOME=/config
+export NODECAST_DATA_DIR=/config
+
+cd /app
+exec /usr/local/bin/node /app/server/index.js

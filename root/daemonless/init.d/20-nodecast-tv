@@ -1,0 +1,8 @@
+#!/bin/sh
+# Runs as root before nodecast-tv starts; a failure stops the container.
+set -e
+
+mkdir -p /config /config/cache /tmp/transcode-cache
+if [ "$(id -u)" = 0 ]; then
+    chown -R bsd:bsd /config /tmp/transcode-cache
+fi

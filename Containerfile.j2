@@ -1,0 +1,132 @@
+# syntax=docker/dockerfile:1
+# NodeCast TV - Self-hosted IPTV player web app on FreeBSD
+
+ARG BASE_VERSION=15.1
+ARG UPSTREAM_URL="https://api.github.com/repos/technomancer702/nodecast-tv/releases/latest"
+
+# ==========================================================================
+# Stage 1: Builder (Node.js production deps + native better-sqlite3)
+# ==========================================================================
+FROM ghcr.io/daemonless/base-exec:${BASE_VERSION} AS builder
+
+ARG UPSTREAM_URL
+
+RUN pkg update && pkg install -y \
+    node24 npm-node24 python3 gmake \
+    FreeBSD-clang FreeBSD-lld FreeBSD-toolchain FreeBSD-clibs-dev FreeBSD-runtime-dev \
+    ca_root_nss \
+    && pkg clean -ay && rm -rf /var/cache/pkg/* /var/db/pkg/repos/*
+
+RUN ln -sf /usr/bin/clang /usr/bin/cc && \
+    ln -sf /usr/bin/clang++ /usr/bin/c++
+
+ENV PATH=/sbin:/bin:/usr/sbin:/usr/bin:/usr/local/sbin:/usr/local/bin \
+    npm_config_nodedir=/usr/local \
+    CPPFLAGS=-I/usr/local/include
+
+# Resolve the latest tagged release via GitHub redirect so shared CI runners
+# do not hit unauthenticated API rate limits.
+WORKDIR /app
+RUN VERSION=$(fetch -v -o /dev/null "https://github.com/technomancer702/nodecast-tv/releases/latest" 2>&1 \
+        | sed -n 's|.*/releases/tag/\([^[:space:]]*\).*|\1|p' | head -n 1 | tr -d '\r') && \
+    [ -n "${VERSION}" ] || { echo "Failed to resolve latest nodecast-tv release tag" >&2; exit 1; } && \
+    echo "Building nodecast-tv ${VERSION}" && \
+    fetch -qo - "https://github.com/technomancer702/nodecast-tv/archive/refs/tags/${VERSION}.tar.gz" | \
+        tar xzf - -C /app --strip-components=1 && \
+    echo "${VERSION#v}" > /tmp/app_version
+
+# Install production deps without optional ffmpeg-static (we use system ffmpeg).
+# npm 12 blocks install scripts until approved; approve and rebuild better-sqlite3.
+# server/routes/proxy.js requires 'ffmpeg-static' unconditionally, so shim it to
+# the FreeBSD system ffmpeg binary.
+RUN npm ci --omit=dev --omit=optional --no-audit --no-fund --ignore-scripts && \
+    npm install-scripts approve better-sqlite3 && \
+    npm rebuild better-sqlite3 && \
+    test -f /app/node_modules/better-sqlite3/build/Release/better_sqlite3.node && \
+    mkdir -p /app/node_modules/ffmpeg-static && \
+    printf 'module.exports = "/usr/local/bin/ffmpeg";\n' > /app/node_modules/ffmpeg-static/index.js && \
+    printf '{"name":"ffmpeg-static","main":"index.js"}\n' > /app/node_modules/ffmpeg-static/package.json
+
+# Verify better-sqlite3 native binding loads and round-trips a row.
+RUN node -e " \
+    const Database = require('better-sqlite3'); \
+    const db = new Database(':memory:'); \
+    db.exec('CREATE TABLE probe (x INTEGER)'); \
+    db.prepare('INSERT INTO probe VALUES (?)').run(1); \
+    if (db.prepare('SELECT COUNT(*) AS n FROM probe').get().n !== 1) process.exit(1); \
+    db.close(); \
+    console.log('better-sqlite3 native binding verified.'); \
+    "
+
+# Symlink hardcoded data and transcode-cache dirs to writable locations and
+# make /app world-readable in the builder stage to avoid duplicating layers.
+RUN rm -rf /app/data /app/transcode-cache /app/tests /app/.github && \
+    ln -s /config /app/data && \
+    ln -s /tmp/transcode-cache /app/transcode-cache && \
+    find /app -name '*.map' -delete && \
+    chmod -R a+rX /app
+
+# ==========================================================================
+# Stage 2: Runtime
+# ==========================================================================
+FROM ghcr.io/daemonless/base-exec:${BASE_VERSION}
+
+ARG FREEBSD_ARCH=amd64
+ARG PACKAGES="node24 ffmpeg ca_root_nss"
+ARG UPSTREAM_URL="https://api.github.com/repos/technomancer702/nodecast-tv/releases/latest"
+ARG UPSTREAM_JQ=".tag_name"
+{%- if ports %}
+ARG HEALTHCHECK_ENDPOINT="http://127.0.0.1:{{ ports[0].port }}/api/health"
+{%- else %}
+ARG HEALTHCHECK_ENDPOINT="http://127.0.0.1:3000/api/health"
+{%- endif %}
+
+ENV HEALTHCHECK_URL="${HEALTHCHECK_ENDPOINT}" \
+    NODE_ENV=production \
+    PORT=3000 \
+    NODECAST_DATA_DIR=/config
+
+# --- Metadata (Injected by Generator) ---
+LABEL org.opencontainers.image.title="{{ title }}" \
+      org.opencontainers.image.description="{{ description }}" \
+      org.opencontainers.image.source="{{ repo_url }}" \
+      org.opencontainers.image.url="{{ web_url }}" \
+      org.opencontainers.image.licenses="GPL-3.0-only" \
+      org.opencontainers.image.vendor="daemonless" \
+      org.opencontainers.image.authors="daemonless" \
+      io.daemonless.category="{{ category }}" \
+{%- if ports %}
+      io.daemonless.port="{{ ports[0].port }}" \
+{%- endif %}
+{%- if volumes %}
+      io.daemonless.volumes="{{ volumes | map(attribute='path') | join(',') }}" \
+{%- endif %}
+      io.daemonless.upstream-mode="source" \
+      io.daemonless.arch="${FREEBSD_ARCH}" \
+      io.daemonless.upstream-url="${UPSTREAM_URL}" \
+      io.daemonless.upstream-jq="${UPSTREAM_JQ}" \
+      io.daemonless.packages="${PACKAGES}" \
+      io.daemonless.healthcheck-url="${HEALTHCHECK_ENDPOINT}"
+
+RUN pkg update && \
+    pkg install -y ${PACKAGES} && \
+    mkdir -p /app /config /tmp/transcode-cache && \
+    chown bsd:bsd /config /tmp/transcode-cache && \
+    pkg clean -ay && \
+    rm -rf /var/cache/pkg/* /var/db/pkg/repos/*
+
+COPY --from=builder /tmp/app_version /app/version
+COPY --from=builder --chown=bsd:bsd /app /app
+
+COPY root/ /
+RUN chmod +x /daemonless/libexec/nodecast-tv /daemonless/init.d/*
+
+WORKDIR /app
+
+CMD ["/daemonless/libexec/nodecast-tv"]
+
+# Expose
+EXPOSE {{ ports | map(attribute='port') | join(' ') }}
+
+# Volumes
+VOLUME {{ volumes | map(attribute='path') | join(' ') }}
