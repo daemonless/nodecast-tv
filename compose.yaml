@@ -3,7 +3,7 @@ name: nodecast-tv
 x-daemonless:
   title: "NodeCast TV"
   icon: ":material-television-play:"
-  category: "Media & Photos"
+  category: "Media Servers"
   description: "Self-hosted web IPTV player for Live TV, Movies, and Series from Xtream Codes or M3U providers with EPG, server-side favorites, and FFmpeg transcoding."
   upstream_url: "https://github.com/technomancer702/nodecast-tv"
   web_url: "https://github.com/technomancer702/nodecast-tv"
