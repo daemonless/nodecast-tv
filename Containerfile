@@ -7,7 +7,7 @@
 # syntax=docker/dockerfile:1
 # NodeCast TV - Self-hosted IPTV player web app on FreeBSD
 
-ARG BASE_VERSION=15.1
+ARG BASE_VERSION=15
 ARG UPSTREAM_URL="https://api.github.com/repos/technomancer702/nodecast-tv/releases/latest"
 
 # ==========================================================================
@@ -96,7 +96,7 @@ LABEL org.opencontainers.image.title="NodeCast TV" \
       org.opencontainers.image.licenses="GPL-3.0-only" \
       org.opencontainers.image.vendor="daemonless" \
       org.opencontainers.image.authors="daemonless" \
-      io.daemonless.category="Media Servers" \
+      io.daemonless.category="Media & Photos" \
       io.daemonless.port="3000" \
       io.daemonless.volumes="/config" \
       io.daemonless.upstream-mode="source" \
